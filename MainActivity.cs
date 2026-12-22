@@ -28,7 +28,7 @@ namespace BlitzVoiceManager.Android
     {
         private const string ManifestUrl = "https://github.com/ipsoyob/blitz-voice-packs/raw/refs/heads/main/packs.json";
         private const string AndroidVersionUrl = "https://github.com/ipsoyob/blitz-voice-packs/raw/refs/heads/main/android_version.json";
-        private const string AppVersion = "1.0";
+        private const string AppVersion = "1.1";
         private const string PrefsName = "BlitzVoicePrefs";
         private const int ReqShizukuCode = 2001;
         private const int ReqPickLocalFile = 2002;
@@ -40,6 +40,10 @@ namespace BlitzVoiceManager.Android
         private readonly List<RemotePack> _packs = new();
         private readonly List<RemotePack> _customPacks = new();
         private RemotePack? _selectedPack;
+        private string _activeTab = "author";
+        private Button _tabAuthorBtn = null!;
+        private Button _tabForBlitzBtn = null!;
+        private TextView _forBlitzDisclaimer = null!;
         private MediaPlayer? _player;
         private Button? _activePlayBtn;
         private string? _remoteApkUrl;
@@ -194,6 +198,51 @@ namespace BlitzVoiceManager.Android
             _syncBtn.Click += async (_, _) => await SyncPacksAsync();
             listHeader.AddView(_syncBtn);
             root.AddView(listHeader);
+
+            var tabsRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+            tabsRow.SetPadding(0, 0, 0, 14);
+
+            _tabAuthorBtn = new Button(this) { Text = "⚡ Наши озвучки", TextSize = 12, Typeface = Typeface.DefaultBold };
+            _tabAuthorBtn.SetAllCaps(false);
+            _tabAuthorBtn.SetPadding(16, 14, 16, 14);
+            _tabAuthorBtn.SetMinHeight(0);
+            _tabAuthorBtn.SetMinimumHeight(0);
+            _tabAuthorBtn.Click += (_, _) => SwitchTab("author");
+            tabsRow.AddView(_tabAuthorBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+
+            var tabSpacer = new View(this);
+            tabsRow.AddView(tabSpacer, new LinearLayout.LayoutParams(16, 1));
+
+            _tabForBlitzBtn = new Button(this) { Text = "🌐 ForBlitz", TextSize = 12, Typeface = Typeface.DefaultBold };
+            _tabForBlitzBtn.SetAllCaps(false);
+            _tabForBlitzBtn.SetPadding(16, 14, 16, 14);
+            _tabForBlitzBtn.SetMinHeight(0);
+            _tabForBlitzBtn.SetMinimumHeight(0);
+            _tabForBlitzBtn.Click += (_, _) => SwitchTab("forblitz");
+            tabsRow.AddView(_tabForBlitzBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+
+            root.AddView(tabsRow);
+
+            _forBlitzDisclaimer = new TextView(this)
+            {
+                Text = "⚠️ Моды в этом разделе взяты с ForBlitz от сторонних авторов. Автор проги не несёт ответственности за возможные баги после обнов игры — если что-то пойдёт не так, нажми «↺ Сток».",
+                TextSize = 11,
+                Visibility = ViewStates.Gone
+            };
+            var discBg = new GradientDrawable();
+            discBg.SetColor(Color.ParseColor("#2A2117"));
+            discBg.SetCornerRadius(14f);
+            discBg.SetStroke(2, Color.ParseColor("#78350F"));
+            _forBlitzDisclaimer.Background = discBg;
+            _forBlitzDisclaimer.SetTextColor(Color.ParseColor("#FBBF24"));
+            _forBlitzDisclaimer.SetPadding(20, 14, 20, 14);
+            var discLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, ViewGroup.LayoutParams.WrapContent);
+            discLp.SetMargins(0, 0, 0, 14);
+            _forBlitzDisclaimer.LayoutParameters = discLp;
+            root.AddView(_forBlitzDisclaimer);
+
+            UpdateTabsUI();
+
             var scroll = new ScrollView(this);
             _packsContainer = new LinearLayout(this) { Orientation = Orientation.Vertical };
             scroll.AddView(_packsContainer);
@@ -486,10 +535,47 @@ namespace BlitzVoiceManager.Android
             }
         }
 
+                private void SwitchTab(string tab)
+        {
+            _activeTab = tab;
+            UpdateTabsUI();
+            RenderPacksList();
+        }
+
+        private void UpdateTabsUI()
+        {
+            bool isAuthor = _activeTab == "author";
+
+            var bgAuthor = new GradientDrawable();
+            bgAuthor.SetColor(Color.ParseColor(isAuthor ? "#FF8C00" : "#1A1D24"));
+            bgAuthor.SetCornerRadius(14f);
+            if (!isAuthor) bgAuthor.SetStroke(2, Color.ParseColor("#2E3440"));
+            _tabAuthorBtn.Background = bgAuthor;
+            _tabAuthorBtn.SetTextColor(Color.ParseColor(isAuthor ? "#111317" : "#9CA3AF"));
+
+            var bgFb = new GradientDrawable();
+            bgFb.SetColor(Color.ParseColor(!isAuthor ? "#FF8C00" : "#1A1D24"));
+            bgFb.SetCornerRadius(14f);
+            if (isAuthor) bgFb.SetStroke(2, Color.ParseColor("#2E3440"));
+            _tabForBlitzBtn.Background = bgFb;
+            _tabForBlitzBtn.SetTextColor(Color.ParseColor(!isAuthor ? "#111317" : "#9CA3AF"));
+
+            _forBlitzDisclaimer.Visibility = isAuthor ? ViewStates.Gone : ViewStates.Visible;
+        }
+
         private void RenderPacksList()
         {
             _packsContainer.RemoveAllViews();
-            var allPacks = _customPacks.Concat(_packs).ToList();
+            bool isForBlitzTab = _activeTab == "forblitz";
+
+            var filteredRemote = _packs.Where(p =>
+                isForBlitzTab
+                    ? string.Equals(p.Source, "forblitz", StringComparison.OrdinalIgnoreCase)
+                    : !string.Equals(p.Source, "forblitz", StringComparison.OrdinalIgnoreCase));
+
+            var allPacks = isForBlitzTab
+                ? filteredRemote.ToList()
+                : _customPacks.Concat(filteredRemote).ToList();
 
             foreach (var pack in allPacks)
             {
@@ -586,6 +672,7 @@ namespace BlitzVoiceManager.Android
                 _packsContainer.AddView(row);
             }
         }
+        
         private async Task TogglePreviewAsync(RemotePack pack, Button btn)
         {
             if (_player != null)
@@ -645,7 +732,16 @@ namespace BlitzVoiceManager.Android
             method.Accessible = true;
 
             string dir = System.IO.Path.GetDirectoryName(targetFilePath)!.Replace("\\", "/");
-            string cmd = $"mkdir -p \"{dir}\" && cat > \"{targetFilePath}\"";
+            string rawTarget = targetFilePath.Replace("/storage/emulated/0/", "/data/media/0/");
+            string rawDir = System.IO.Path.GetDirectoryName(rawTarget)!.Replace("\\", "/");
+
+            string cmd =
+                $"if [ \"$(id -u)\" = \"0\" ] && [ -d \"/data/media/0/Android/data\" ]; then " +
+                $"mkdir -p \"{rawDir}\" && cat > \"{rawTarget}\" && chmod 664 \"{rawTarget}\" && restorecon \"{rawTarget}\" 2>/dev/null || true; " +
+                $"else " +
+                $"mkdir -p \"{dir}\" && cat > \"{targetFilePath}\"; " +
+                $"fi";
+
             var cmdArr = Java.Lang.Object.FromArray(new[] { "sh", "-c", cmd })!;
             var proc = method.Invoke(null, new Java.Lang.Object[] { cmdArr, null!, null! })!;
 
@@ -661,6 +757,7 @@ namespace BlitzVoiceManager.Android
             var codeObj = waitFor.Invoke(proc);
             return codeObj is Java.Lang.Integer code ? code.IntValue() : -1;
         }
+
 
         private async Task ApplyViaShizukuAsync(string ruSourceFile, string ruOldSourceFile)
         {
@@ -890,15 +987,17 @@ namespace BlitzVoiceManager.Android
 
         private sealed class RemotePack
         {
-            public string Name { get; set; } = "";
-            public string Description { get; set; } = "";
-            public string Url { get; set; } = "";
+         public string Name { get; set; } = "";
+         public string Description { get; set; } = "";
+         public string Url { get; set; } = "";
+         public string Source { get; set; } = "";
 
-            [JsonPropertyName("preview_url")]
-            public string PreviewUrl { get; set; } = "";
+         [JsonPropertyName("preview_url")]
+         public string PreviewUrl { get; set; } = "";
 
-            public bool IsLocal { get; set; }
+         public bool IsLocal { get; set; }
         }
+
 
         private sealed class RemoteAppVersion
         {
