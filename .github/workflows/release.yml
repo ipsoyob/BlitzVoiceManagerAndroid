@@ -1,1 +1,46 @@
 
+name: Build & Release Android APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Скачивание исходного кода
+        uses: actions/checkout@v4
+
+      - name: Установка .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Установка Android Workload
+        run: dotnet workload install android
+
+      - name: Сборка релизного APK
+        run: dotnet publish -c Release -f net10.0-android
+
+      - name: Подготовка файла и SHA-256
+        run: |
+          APK_PATH=$(find bin/Release/net10.0-android -name "*-Signed.apk" | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            APK_PATH=$(find bin/Release/net10.0-android -name "BlitzVoiceManager.apk" | head -n 1)
+          fi
+          cp "$APK_PATH" BlitzVoiceManager.apk
+          sha256sum BlitzVoiceManager.apk > sha256_android.txt
+
+      - name: Публикация в GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            BlitzVoiceManager.apk
+            sha256_android.txt
+          body: |
+            Автоматическая облачная сборка Android APK из открытого исходного кода через GitHub Actions.
