@@ -29,7 +29,7 @@ namespace BlitzVoiceManager.Android
         private const string ManifestUrl = "https://github.com/ipsoyob/blitz-voice-packs/raw/refs/heads/main/packs.json";
         private const string AndroidVersionUrl = "https://github.com/ipsoyob/blitz-voice-packs/raw/refs/heads/main/android_version.json";
         private const string AdConfigUrl = "https://github.com/ipsoyob/blitz-voice-packs/raw/refs/heads/main/ad.json";
-        private const string AppVersion = "2.0";
+        private const string AppVersion = "2.1";
         private const string PrefsName = "BlitzVoicePrefs";
         private const int ReqShizukuCode = 2001;
         private const int ReqPickLocalFile = 2002;
@@ -63,11 +63,21 @@ namespace BlitzVoiceManager.Android
 
         private TextView _versionBadgeText = null!;
 
+        private string _region = "RU";
+        private LinearLayout _regionRuBtn = null!;
+        private LinearLayout _regionEuBtn = null!;
+
+        private ScrollView _packsScroll = null!;
+        private bool _isRouletteSpinning = false;
+        private Button _rndBtn = null!;
+
         private HashSet<string> _favorites = new(StringComparer.OrdinalIgnoreCase);
         private string _searchQuery = "";
         private RemoteAdConfig _adConfig = new();
         private Bitmap? _statsBitmap;
         private Bitmap? _promoBitmap;
+        private Bitmap? _ruIconBmp;
+        private Bitmap? _euIconBmp;
 
         private EditText _searchInput = null!;
         private TextView _ssdHeaderBtn = null!;
@@ -107,10 +117,13 @@ namespace BlitzVoiceManager.Android
                 _customPacksDir = System.IO.Path.Combine(FilesDir!.AbsolutePath, "CustomPacks");
                 Directory.CreateDirectory(_cacheDir);
                 Directory.CreateDirectory(_customPacksDir);
-                _http.DefaultRequestHeaders.UserAgent.ParseAdd("BlitzVoiceManager-Android/2.0");
+                _http.DefaultRequestHeaders.UserAgent.ParseAdd("BlitzVoiceManager-Android/2.1");
                 
                 var prefs = GetSharedPreferences(PrefsName, FileCreationMode.Private)!;
                 _accentHex = prefs.GetString("AccentColor", "#FF8C00") ?? "#FF8C00";
+                
+                _region = prefs.GetString("Region", "RU") ?? "RU";
+                if (_region != "EU") _region = "RU";
 
                 LoadFavorites();
                 LoadCustomPacks();
@@ -134,7 +147,38 @@ namespace BlitzVoiceManager.Android
         {
             base.OnResume();
             UpdateStatusUI();
+            HideSystemStatusBar();
         }
+
+        private void HideSystemStatusBar()
+        {
+            if (Window == null) return;
+#pragma warning disable CA1422
+            Window.AddFlags(WindowManagerFlags.Fullscreen);
+#pragma warning restore CA1422
+            if (OperatingSystem.IsAndroidVersionAtLeast(28) && Window.Attributes != null)
+            {
+                Window.Attributes.LayoutInDisplayCutoutMode = LayoutInDisplayCutoutMode.ShortEdges;
+            }
+            if (OperatingSystem.IsAndroidVersionAtLeast(30) && Window.InsetsController != null)
+            {
+                Window.InsetsController.Hide(WindowInsets.Type.StatusBars());
+                Window.InsetsController.SystemBarsBehavior = (int)WindowInsetsControllerBehavior.ShowTransientBarsBySwipe;
+            }
+            else if (Window.DecorView != null)
+            {
+#pragma warning disable CS0618, CA1422
+                Window.DecorView.SystemUiVisibility = (StatusBarVisibility)(
+                    SystemUiFlags.Fullscreen |
+                    SystemUiFlags.ImmersiveSticky |
+                    SystemUiFlags.LayoutStable |
+                    SystemUiFlags.LayoutFullscreen);
+#pragma warning restore CS0618, CA1422
+            }
+        }
+
+
+
         private void BuildUI()
         {
             var root = new LinearLayout(this)
@@ -142,7 +186,7 @@ namespace BlitzVoiceManager.Android
                 Orientation = Orientation.Vertical
             };
             root.SetBackgroundColor(Color.ParseColor("#121417"));
-            root.SetPadding(28, 74, 28, 20);
+            root.SetPadding(28, 28, 28, 20);
 
             var header = new LinearLayout(this) { Orientation = Orientation.Horizontal };
             header.SetGravity(GravityFlags.CenterVertical);
@@ -206,7 +250,7 @@ namespace BlitzVoiceManager.Android
             header.AddView(tgBtn);
             root.AddView(header);
 
-                        var statusCard = CreateCard();
+            var statusCard = CreateCard();
             var statusTopRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
             statusTopRow.SetGravity(GravityFlags.CenterVertical);
 
@@ -231,15 +275,51 @@ namespace BlitzVoiceManager.Android
             statusTopRow.AddView(_shizukuActionBtn);
             statusCard.AddView(statusTopRow);
 
+                        var activeRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+            activeRow.SetGravity(GravityFlags.CenterVertical);
+            activeRow.SetPadding(0, 8, 0, 4);
+
             _activeModText = new TextView(this)
             {
                 Text = "Активно: Оригинальная озвучка",
-                TextSize = 15.5f,
+                TextSize = 15.0f,
                 Typeface = Typeface.DefaultBold
             };
             _activeModText.SetTextColor(Color.ParseColor("#10B981"));
-            _activeModText.SetPadding(0, 8, 0, 4);
-            statusCard.AddView(_activeModText);
+            activeRow.AddView(_activeModText, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
+
+            LinearLayout MakeRegionPill(Bitmap? bmp, string label, string regCode)
+            {
+                var pill = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+                pill.SetGravity(GravityFlags.CenterVertical);
+                pill.SetPadding(14, 6, 16, 6);
+                if (bmp != null)
+                {
+                    var iv = new ImageView(this);
+                    iv.SetImageBitmap(bmp);
+                    var ivLp = new LinearLayout.LayoutParams(34, 34);
+                    ivLp.SetMargins(0, 0, 8, 0);
+                    pill.AddView(iv, ivLp);
+                }
+                var tv = new TextView(this) { Text = label, TextSize = 11f, Typeface = Typeface.DefaultBold };
+                pill.AddView(tv);
+                pill.Click += (_, _) => SwitchRegion(regCode);
+                return pill;
+            }
+
+            var regBox = new LinearLayout(this) { Orientation = Orientation.Horizontal };
+            _regionRuBtn = MakeRegionPill(_ruIconBmp, "RU", "RU");
+            regBox.AddView(_regionRuBtn);
+
+            var regSpacer = new View(this);
+            regBox.AddView(regSpacer, new LinearLayout.LayoutParams(8, 1));
+
+            _regionEuBtn = MakeRegionPill(_euIconBmp, "EU", "EU");
+            regBox.AddView(_regionEuBtn);
+
+            activeRow.AddView(regBox);
+            statusCard.AddView(activeRow);
+
 
             var hint = new TextView(this)
             {
@@ -349,8 +429,26 @@ namespace BlitzVoiceManager.Android
                 RenderPacksList();
             };
             searchBox.AddView(_searchInput, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WrapContent, 1f));
-            root.AddView(searchBox);
 
+                        _rndBtn = new Button(this)
+            {
+                Text = "🎲 Рандом",
+                TextSize = 11.5f,
+                Typeface = Typeface.DefaultBold
+            };
+            _rndBtn.SetAllCaps(false);
+            _rndBtn.SetTextColor(Color.ParseColor(_accentHex));
+            var rndGd = new GradientDrawable();
+            rndGd.SetColor(Color.ParseColor("#261D14"));
+            rndGd.SetCornerRadius(12f);
+            rndGd.SetStroke(2, Color.ParseColor(_accentHex));
+            _rndBtn.Background = rndGd;
+            _rndBtn.SetPadding(18, 6, 18, 6);
+            _rndBtn.SetMinHeight(0);
+            _rndBtn.SetMinimumHeight(0);
+            _rndBtn.Click += async (_, _) => await SpinRouletteAsync();
+            searchBox.AddView(_rndBtn);
+            root.AddView(searchBox);
 
             var tabsRow = new LinearLayout(this) { Orientation = Orientation.Horizontal };
             tabsRow.SetPadding(0, 0, 0, 14);
@@ -396,10 +494,10 @@ namespace BlitzVoiceManager.Android
 
             UpdateTabsUI();
 
-            var scroll = new ScrollView(this);
+            _packsScroll = new ScrollView(this);
             _packsContainer = new LinearLayout(this) { Orientation = Orientation.Vertical };
-            scroll.AddView(_packsContainer);
-            root.AddView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1f));
+            _packsScroll.AddView(_packsContainer);
+            root.AddView(_packsScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MatchParent, 0, 1f));
 
                         // Мини-плеер прослушки
             _miniPlayerCard = new LinearLayout(this) { Orientation = Orientation.Horizontal, Visibility = ViewStates.Gone };
@@ -689,13 +787,56 @@ namespace BlitzVoiceManager.Android
         }
 
         private bool IsShizukuReady() => PingShizuku() && CheckShizukuPermission();
+        private string ActiveModPrefKey => _region == "EU" ? "ActiveMod_EU" : "ActiveMod";
+
+
+        private void SwitchRegion(string reg)
+        {
+            if (_region == reg) return;
+            _region = reg;
+            var prefs = GetSharedPreferences(PrefsName, FileCreationMode.Private)!;
+            prefs.Edit()!.PutString("Region", _region)!.Apply();
+            UpdateStatusUI();
+            UpdateInstallButtonState();
+            SetLog($"Регион переключён на {_region} ({(_region == "EU" ? "WoT Blitz" : "Tanks Blitz")}).");
+        }
+
+        private void UpdateRegionButtonsUI()
+        {
+            if (_regionRuBtn == null || _regionEuBtn == null) return;
+            bool isEu = _region == "EU";
+
+            var ruBg = new GradientDrawable();
+            ruBg.SetColor(Color.ParseColor(!isEu ? _accentHex : "#252A34"));
+            ruBg.SetCornerRadius(10f);
+            _regionRuBtn.Background = ruBg;
+            (_regionRuBtn.GetChildAt(_regionRuBtn.ChildCount - 1) as TextView)?.SetTextColor(Color.ParseColor(!isEu ? "#111317" : "#9CA3AF"));
+
+            var euBg = new GradientDrawable();
+            euBg.SetColor(Color.ParseColor(isEu ? _accentHex : "#252A34"));
+            euBg.SetCornerRadius(10f);
+            _regionEuBtn.Background = euBg;
+            (_regionEuBtn.GetChildAt(_regionEuBtn.ChildCount - 1) as TextView)?.SetTextColor(Color.ParseColor(isEu ? "#111317" : "#9CA3AF"));
+        }
 
         private void UpdateStatusUI()
         {
+            UpdateRegionButtonsUI();
             var prefs = GetSharedPreferences(PrefsName, FileCreationMode.Private)!;
-            string activeMod = prefs.GetString("ActiveMod", "Оригинальная озвучка")!;
-            _activeModText.Text = $"Активно: {activeMod}";
-            _activeModText.SetTextColor(Color.ParseColor(activeMod == "Оригинальная озвучка" ? "#10B981" : "#FF8C00"));
+
+            if (FindInstalledGameDataDir() == null)
+            {
+                _activeModText.Text = _region == "EU"
+                    ? "Игра WoT Blitz (EU) не найдена"
+                    : "Игра Tanks Blitz (RU) не найдена";
+                _activeModText.SetTextColor(Color.ParseColor("#EF4444"));
+            }
+            else
+            {
+                string activeMod = prefs.GetString(ActiveModPrefKey, "Оригинальная озвучка")!;
+                _activeModText.Text = $"Активно: {activeMod}";
+                _activeModText.SetTextColor(Color.ParseColor(activeMod == "Оригинальная озвучка" ? "#10B981" : "#FF8C00"));
+            }
 
             if (IsShizukuReady())
             {
@@ -824,25 +965,48 @@ namespace BlitzVoiceManager.Android
 
         private async Task SyncPacksAsync()
         {
+            var prefs = GetSharedPreferences(PrefsName, FileCreationMode.Private)!;
+            string? cachedJson = prefs.GetString("CachedPacksJson", null);
+            if (!string.IsNullOrWhiteSpace(cachedJson) && _packs.Count == 0)
+            {
+                try
+                {
+                    var cachedList = JsonSerializer.Deserialize<List<RemotePack>>(cachedJson, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                    if (cachedList != null && cachedList.Count > 0)
+                    {
+                        _packs.Clear();
+                        _packs.AddRange(cachedList);
+                        RenderPacksList();
+                    }
+                }
+                catch { }
+            }
+
             try
             {
-                SetLog("Загрузка списка озвучек с GitHub...");
+                SetLog("Синхронизация базы озвучек...");
                 string json = await _http.GetStringAsync($"{ManifestUrl}?t={DateTimeOffset.UtcNow.ToUnixTimeSeconds()}");
                 var list = JsonSerializer.Deserialize<List<RemotePack>>(json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
 
-                _packs.Clear();
-                if (list != null) _packs.AddRange(list);
-
-                RenderPacksList();
-                SetLog($"Загружено озвучек: {_packs.Count}");
+                if (list != null && list.Count > 0)
+                {
+                    _packs.Clear();
+                    _packs.AddRange(list);
+                    prefs.Edit()!.PutString("CachedPacksJson", json)!.Apply();
+                    RenderPacksList();
+                }
+                SetLog($"В базе озвучек: {_packs.Count}");
             }
             catch (Exception ex)
             {
-                SetLog("Ошибка сети: " + ex.Message);
+                if (_packs.Count > 0)
+                    SetLog($"Офлайн-режим • загружено из кэша: {_packs.Count}");
+                else
+                    SetLog("Ошибка сети: " + ex.Message, true);
             }
         }
 
-                private void SwitchTab(string tab)
+        private void SwitchTab(string tab)
         {
             _activeTab = tab;
             UpdateTabsUI();
@@ -1050,6 +1214,66 @@ namespace BlitzVoiceManager.Android
             _miniPlayerCard.Visibility = ViewStates.Gone;
             RenderPacksList();
         }
+        private async Task SpinRouletteAsync()
+        {
+            if (_isRouletteSpinning) return;
+            bool isForBlitzTab = _activeTab == "forblitz";
+            var filteredRemote = _packs.Where(p =>
+                isForBlitzTab
+                    ? string.Equals(p.Source, "forblitz", StringComparison.OrdinalIgnoreCase)
+                    : !string.Equals(p.Source, "forblitz", StringComparison.OrdinalIgnoreCase));
+
+            var pool = (isForBlitzTab ? filteredRemote : _customPacks.Concat(filteredRemote))
+                .OrderByDescending(p => _favorites.Contains(p.Name))
+                .ToList();
+
+            if (pool.Count < 2) return;
+
+            _isRouletteSpinning = true;
+            _rndBtn.Enabled = false;
+            StopPreview();
+
+            try
+            {
+                int delay = 45;
+                RemotePack chosen = pool[0];
+                for (int step = 0; step < 12; step++)
+                {
+                    var next = pool[Random.Shared.Next(pool.Count)];
+                    if (next.Name == chosen.Name && pool.Count > 1)
+                        next = pool[(pool.IndexOf(next) + 1) % pool.Count];
+                    chosen = next;
+
+                    _selectedPack = chosen;
+                    SetLog($"🎲 Крутим: {chosen.Name}...");
+                    RenderPacksList();
+
+                    int idx = pool.IndexOf(chosen);
+                    if (idx >= 0 && _packsContainer.ChildCount > idx)
+                    {
+                        var child = _packsContainer.GetChildAt(idx);
+                        if (child != null)
+                            _packsScroll.SmoothScrollTo(0, Math.Max(0, child.Top - 120));
+                    }
+
+                    await Task.Delay(delay);
+                    delay = (int)(delay * 1.18);
+                }
+
+                UpdateInstallButtonState();
+                SetLog($"🎲 Выпала озвучка: «{chosen.Name}»!");
+                if (!chosen.IsLocal && !string.IsNullOrWhiteSpace(chosen.PreviewUrl))
+                {
+                    await TogglePreviewAsync(chosen);
+                }
+            }
+            finally
+            {
+                _isRouletteSpinning = false;
+                _rndBtn.Enabled = true;
+            }
+        }
+
 
         private async Task TogglePreviewAsync(RemotePack pack)
         {
@@ -1108,10 +1332,11 @@ namespace BlitzVoiceManager.Android
             }
         }
 
-
         private string? FindInstalledGameDataDir()
         {
-            string[] pkgs = { "com.tanksblitz", "ru.lestagames.tanksblitz", "net.wargaming.wot.blitz" };
+            string[] pkgs = _region == "EU"
+                ? new[] { "net.wargaming.wot.blitz" }
+                : new[] { "com.tanksblitz", "ru.lestagames.tanksblitz" };
             foreach (var pkg in pkgs)
             {
                 if (IsPackageInstalled(pkg))
@@ -1119,6 +1344,7 @@ namespace BlitzVoiceManager.Android
             }
             return null;
         }
+
 
         private int RunShizukuPipeFile(string sourceFilePath, string targetFilePath)
         {
@@ -1173,6 +1399,14 @@ namespace BlitzVoiceManager.Android
 
                 int c3 = RunShizukuPipeFile(ruOldSourceFile, $"{wwiseRoot}/common/ru_old/voiceover_crew.bnk.dvpl");
                 if (c3 != 0) throw new Exception($"Ошибка записи в common/ru_old (код {c3})");
+
+                if (_region == "EU")
+                {
+                    RunShizukuPipeFile(ruOldSourceFile, $"{wwiseRoot}/en/voiceover_crew.bnk.dvpl");
+                    RunShizukuPipeFile(ruOldSourceFile, $"{wwiseRoot}/common/en/voiceover_crew.bnk.dvpl");
+                }
+
+
             });
         }
 
@@ -1247,7 +1481,7 @@ namespace BlitzVoiceManager.Android
                 await ApplyViaShizukuAsync(sharedTmp, sharedTmp);
 
                 var prefs = GetSharedPreferences(PrefsName, FileCreationMode.Private)!;
-                prefs.Edit()!.PutString("ActiveMod", _selectedPack.Name)!.Apply();
+                prefs.Edit()!.PutString(ActiveModPrefKey, _selectedPack.Name)!.Apply();
                 UpdateStatusUI();
                 UpdateInstallButtonState();
 
@@ -1279,18 +1513,22 @@ namespace BlitzVoiceManager.Android
                 string stockRu = System.IO.Path.Combine(ExternalCacheDir!.AbsolutePath, "stock_ru.dvpl");
                 string stockRuOld = System.IO.Path.Combine(ExternalCacheDir!.AbsolutePath, "stock_ru_old.dvpl");
 
-                using (var s1 = Assets!.Open("ru_voiceover_crew.bnk.dvpl"))
+                string assetRu = _region == "EU" ? "eu_ru_voiceover_crew.bnk.dvpl" : "ru_voiceover_crew.bnk.dvpl";
+                string assetAlt = _region == "EU" ? "eu_en_voiceover_crew.bnk.dvpl" : "ru_old_voiceover_crew.bnk.dvpl";
+
+                using (var s1 = Assets!.Open(assetRu))
                 using (var d1 = File.Create(stockRu))
                     await s1.CopyToAsync(d1);
 
-                using (var s2 = Assets!.Open("ru_old_voiceover_crew.bnk.dvpl"))
+                using (var s2 = Assets!.Open(assetAlt))
                 using (var d2 = File.Create(stockRuOld))
                     await s2.CopyToAsync(d2);
+
 
                 await ApplyViaShizukuAsync(stockRu, stockRuOld);
 
                 var prefs = GetSharedPreferences(PrefsName, FileCreationMode.Private)!;
-                prefs.Edit()!.PutString("ActiveMod", "Оригинальная озвучка")!.Apply();
+                prefs.Edit()!.PutString(ActiveModPrefKey, "Оригинальная озвучка")!.Apply();
                 UpdateStatusUI();
                 UpdateInstallButtonState();
                 SetLog("Оригинальная озвучка восстановлена!");
@@ -1303,7 +1541,9 @@ namespace BlitzVoiceManager.Android
 
         private void LaunchGame()
         {
-            string[] pkgs = { "com.tanksblitz", "ru.lestagames.tanksblitz", "net.wargaming.wot.blitz" };
+            string[] pkgs = _region == "EU"
+                ? new[] { "net.wargaming.wot.blitz" }
+                : new[] { "com.tanksblitz", "ru.lestagames.tanksblitz" };
             foreach (var pkg in pkgs)
             {
                 var launch = PackageManager?.GetLaunchIntentForPackage(pkg);
@@ -1313,7 +1553,9 @@ namespace BlitzVoiceManager.Android
                     return;
                 }
             }
-            SetLog("Клиент Tanks Blitz / WoT Blitz не найден на устройстве.");
+            SetLog(_region == "EU"
+                ? "Клиент WoT Blitz (EU) не найден на устройстве."
+                : "Клиент Tanks Blitz (RU) не найден на устройстве.");
         }
 
         private bool IsPackageInstalled(string pkg)
@@ -1402,6 +1644,8 @@ namespace BlitzVoiceManager.Android
         {
             try { using var s1 = Assets?.Open("stats_tank.png"); if (s1 != null) _statsBitmap = BitmapFactory.DecodeStream(s1); } catch { }
             try { using var s2 = Assets?.Open("promo_collab.png"); if (s2 != null) _promoBitmap = BitmapFactory.DecodeStream(s2); } catch { }
+            try { using var s3 = Assets?.Open("ru_icon.png"); if (s3 != null) _ruIconBmp = BitmapFactory.DecodeStream(s3); } catch { }
+            try { using var s4 = Assets?.Open("eu_icon.png"); if (s4 != null) _euIconBmp = BitmapFactory.DecodeStream(s4); } catch { }
         }
 
     private void CycleAccentColor()
@@ -1412,6 +1656,7 @@ namespace BlitzVoiceManager.Android
         var prefs = GetSharedPreferences(PrefsName, FileCreationMode.Private)!;
         prefs.Edit()!.PutString("AccentColor", _accentHex)!.Apply();
 
+        UpdateRegionButtonsUI();
         UpdateTabsUI();
         UpdateInstallButtonState();
         RenderPacksList();
@@ -1565,7 +1810,7 @@ namespace BlitzVoiceManager.Android
         }
 
         var prefs = GetSharedPreferences(PrefsName, FileCreationMode.Private)!;
-        string activeMod = prefs.GetString("ActiveMod", "Оригинальная озвучка")!;
+        string activeMod = prefs.GetString(ActiveModPrefKey, "Оригинальная озвучка")!;
         bool isInstalled = string.Equals(activeMod, _selectedPack.Name, StringComparison.OrdinalIgnoreCase);
 
         var btnGd = new GradientDrawable();
